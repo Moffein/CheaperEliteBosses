@@ -1,25 +1,28 @@
 ﻿using BepInEx;
-using System;
-using System.Security.Permissions;
-using System.Security;
-using MonoMod.Cil;
-using RoR2;
-using UnityEngine;
+using BepInEx.Configuration;
 using Mono.Cecil.Cil;
-using EntityStates.AffixVoid;
+using MonoMod.Cil;
+using R2API;
+using R2API.Utils;
+using RoR2;
+using System;
 using System.Collections.Generic;
 using System.Linq;
-using BepInEx.Configuration;
+using System.Security;
+using System.Security.Permissions;
+using UnityEngine;
 
 [module: UnverifiableCode]
 [assembly: SecurityPermission(SecurityAction.RequestMinimum, SkipVerification = true)]
 namespace CheaperEliteBosses
 {
+    [BepInDependency(R2API.R2API.PluginGUID)]
+    [BepInDependency(R2API.EliteAPI.PluginGUID)]
+    [NetworkCompatibility(CompatibilityLevel.NoNeedForSync, VersionStrictness.DifferentModVersionsAreOk)]
     [BepInPlugin("com.Moffein.CheaperEliteBosses", "CheaperEliteBosses", "1.0.0")]
     public class CheaperEliteBossesPlugin : BaseUnityPlugin
     {
         public static Dictionary<SpawnCard, CharacterBody> cardToBody = new Dictionary<SpawnCard, CharacterBody>();
-        public static Dictionary<CombatDirector.EliteTierDef, float> averageHealthMultipliers = new Dictionary<CombatDirector.EliteTierDef, float>();
 
         public static ConfigEntry<float> reductionCoefficient;
 
@@ -33,24 +36,22 @@ namespace CheaperEliteBosses
         private void CombatDirector_AttemptSpawnOnTarget(ILContext il)
         {
             bool matched = false;
-            int eliteTierLoc = -1;
             ILCursor c = new ILCursor(il);
-            if (c.TryGotoNext(MoveType.After, x => x.MatchLdloc(out eliteTierLoc), x => x.MatchLdfld<CombatDirector.EliteTierDef>("costMultiplier")))
+            if (c.TryGotoNext(MoveType.After,
+                x => x.MatchLdfld<CombatDirector.EliteTierDef>("costMultiplier")))
             {
                 c.Emit(OpCodes.Ldarg_0);//CombatDirector
-                c.Emit(OpCodes.Ldloc, eliteTierLoc);//EliteTierDef
-                c.EmitDelegate<Func<float, CombatDirector, CombatDirector.EliteTierDef, float>>((cost, self, elite) =>
+                c.EmitDelegate<Func<float, CombatDirector, float>>((cost, self) =>
                 {
-                    return ReduceCost(cost, self, elite);
+                    return ReduceCost(cost, self, self.currentActiveEliteTier);
                 });
 
                 if (c.TryGotoNext(MoveType.After, x => x.MatchLdfld<CombatDirector.EliteTierDef>("costMultiplier")))
                 {
                     c.Emit(OpCodes.Ldarg_0);//CombatDirector
-                    c.Emit(OpCodes.Ldloc, eliteTierLoc);//EliteTierDef
-                    c.EmitDelegate<Func<float, CombatDirector, CombatDirector.EliteTierDef, float>>((cost, self, elite) =>
+                    c.EmitDelegate<Func<float, CombatDirector, float>>((cost, self) =>
                     {
-                        return ReduceCost(cost, self, elite);
+                        return ReduceCost(cost, self, self.currentActiveEliteTier);
                     });
                     matched = true;
                 }
@@ -91,7 +92,7 @@ namespace CheaperEliteBosses
 
         public static float ReduceCost(float cost, CombatDirector self, CombatDirector.EliteTierDef elite)
         {
-            if (self.currentMonsterCard != null)
+            if (self.currentMonsterCard != null && elite != null)
             {
                 //Cache spawncard so this lookup only needs to be done once
                 CharacterBody body = null;
@@ -114,34 +115,32 @@ namespace CheaperEliteBosses
                 if (body && body.isChampion && elite.eliteTypes.Length > 0)
                 {
                     float avgHp = -1f;
-                    if (!averageHealthMultipliers.TryGetValue(elite, out avgHp))
+
+                    if (elite.availableDefs.Count > 0)
                     {
                         float sum = 0f;
-                        foreach (EliteDef ed in elite.eliteTypes)
+                        int count = 0;
+                        foreach (var ed in elite.availableDefs)
                         {
+                            if (ed == null) continue;
                             sum += ed.healthBoostCoefficient;
+                            count++;
                         }
-                        avgHp = sum / elite.eliteTypes.Length;
-                        averageHealthMultipliers.Add(elite, avgHp);
+                        if (count > 0)
+                        {
+                            avgHp = sum / count;
+                        }
                     }
 
                     if (avgHp > 0f)
                     {
                         float diff = elite.costMultiplier - avgHp;
-                        float scaledCostMultiplier = Mathf.Max(elite.costMultiplier - diff * reductionCoefficient.Value, 0.1f);  //prevent 0 or negative cost
+                        float scaledCostMultiplier = Mathf.Max(elite.costMultiplier - diff * reductionCoefficient.Value, 0.01f);  //prevent 0 or negative cost
                         return cost * scaledCostMultiplier / elite.costMultiplier;
                     }
                 }
             }
             return cost;
         }
-    }
-}
-
-namespace R2API.Utils
-{
-    [AttributeUsage(AttributeTargets.Assembly)]
-    public class ManualNetworkRegistrationAttribute : Attribute
-    {
     }
 }
