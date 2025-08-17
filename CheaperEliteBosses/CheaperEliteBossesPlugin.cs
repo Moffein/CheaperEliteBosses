@@ -2,8 +2,6 @@
 using BepInEx.Configuration;
 using Mono.Cecil.Cil;
 using MonoMod.Cil;
-using R2API;
-using R2API.Utils;
 using RoR2;
 using System;
 using System.Collections.Generic;
@@ -16,9 +14,6 @@ using UnityEngine;
 [assembly: SecurityPermission(SecurityAction.RequestMinimum, SkipVerification = true)]
 namespace CheaperEliteBosses
 {
-    [BepInDependency(R2API.R2API.PluginGUID)]
-    [BepInDependency(R2API.EliteAPI.PluginGUID)]
-    [NetworkCompatibility(CompatibilityLevel.NoNeedForSync, VersionStrictness.DifferentModVersionsAreOk)]
     [BepInPlugin("com.Moffein.CheaperEliteBosses", "CheaperEliteBosses", "1.0.0")]
     public class CheaperEliteBossesPlugin : BaseUnityPlugin
     {
@@ -135,12 +130,20 @@ namespace CheaperEliteBosses
                     if (avgHp > 0f)
                     {
                         float diff = elite.costMultiplier - avgHp;
-                        float scaledCostMultiplier = Mathf.Max(elite.costMultiplier - diff * reductionCoefficient.Value, 0.01f);  //prevent 0 or negative cost
+                        float scaledCostMultiplier = Mathf.Max(elite.costMultiplier - diff * reductionCoefficient.Value, 0.01f);  //prevent 0 or negative costv
                         return cost * scaledCostMultiplier / elite.costMultiplier;
                     }
                 }
             }
             return cost;
         }
+    }
+}
+
+namespace R2API.Utils
+{
+    [AttributeUsage(AttributeTargets.Assembly)]
+    public class ManualNetworkRegistrationAttribute : Attribute
+    {
     }
 }
