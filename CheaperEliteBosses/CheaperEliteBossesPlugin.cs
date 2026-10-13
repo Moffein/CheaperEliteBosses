@@ -15,7 +15,7 @@ using BepInEx.Configuration;
 [assembly: SecurityPermission(SecurityAction.RequestMinimum, SkipVerification = true)]
 namespace CheaperEliteBosses
 {
-    [BepInPlugin("com.Moffein.CheaperEliteBosses", "CheaperEliteBosses", "1.0.0")]
+    [BepInPlugin("com.Moffein.CheaperEliteBosses", "CheaperEliteBosses", "1.0.1")]
     public class CheaperEliteBossesPlugin : BaseUnityPlugin
     {
         public static Dictionary<SpawnCard, CharacterBody> cardToBody = new Dictionary<SpawnCard, CharacterBody>();
@@ -33,26 +33,24 @@ namespace CheaperEliteBosses
         private void CombatDirector_AttemptSpawnOnTarget(ILContext il)
         {
             bool matched = false;
-            int eliteTierLoc = -1;
             ILCursor c = new ILCursor(il);
-            if (c.TryGotoNext(MoveType.After, x => x.MatchLdloc(out eliteTierLoc), x => x.MatchLdfld<CombatDirector.EliteTierDef>("costMultiplier")))
+
+            if (c.TryGotoNext(MoveType.After, x=>x.MatchCall<CombatDirector>("GetNextActiveEliteMultiplier")))
             {
                 c.Emit(OpCodes.Ldarg_0);//CombatDirector
-                c.Emit(OpCodes.Ldloc, eliteTierLoc);//EliteTierDef
-                c.EmitDelegate<Func<float, CombatDirector, CombatDirector.EliteTierDef, float>>((cost, self, elite) =>
-                {
-                    return ReduceCost(cost, self, elite);
-                });
+                c.EmitDelegate<Func<float, CombatDirector, float>>(ReduceCostMult);
 
-                if (c.TryGotoNext(MoveType.After, x => x.MatchLdfld<CombatDirector.EliteTierDef>("costMultiplier")))
+                if (c.TryGotoNext(MoveType.After, x => x.MatchCall<CombatDirector>("GetNextActiveEliteMultiplier")))
                 {
                     c.Emit(OpCodes.Ldarg_0);//CombatDirector
-                    c.Emit(OpCodes.Ldloc, eliteTierLoc);//EliteTierDef
-                    c.EmitDelegate<Func<float, CombatDirector, CombatDirector.EliteTierDef, float>>((cost, self, elite) =>
+                    c.EmitDelegate<Func<float, CombatDirector, float>>(ReduceCostMult);
+                    if (c.TryGotoNext(MoveType.After, x => x.MatchCall<CombatDirector>("GetNextActiveEliteMultiplier")))
                     {
-                        return ReduceCost(cost, self, elite);
-                    });
-                    matched = true;
+                        c.Emit(OpCodes.Ldarg_0);//CombatDirector
+                        c.EmitDelegate<Func<float, CombatDirector, float>>(ReduceCostMult);
+
+                        matched = true;
+                    }
                 }
             }
 
@@ -76,39 +74,30 @@ namespace CheaperEliteBosses
                     c.Emit(OpCodes.Ldloc, eliteTierLoc);//EliteTierDef
                     c.EmitDelegate<Func<float, CombatDirector, CombatDirector.EliteTierDef, float>>((cost, self, elite) =>
                     {
-                        return ReduceCost(cost, self, elite);
+                        return cost * ReduceCostMult(1f, self, elite);
                     });
                     matched = true;
                 }
             }
 
-            
             if (!matched)
             {
                 Debug.LogError("CheaperEliteBosses: CombatDirector_PrepareNewMonsterWave IL hook failed.");
             }
         }
 
-        public static float ReduceCost(float cost, CombatDirector self, CombatDirector.EliteTierDef elite)
+        public static float ReduceCostMult(float costMult, CombatDirector self)
+        {
+            return ReduceCostMult(costMult, self, self.currentActiveEliteTier);
+        }
+
+        public static float ReduceCostMult(float costMult, CombatDirector self, CombatDirector.EliteTierDef elite)
         {
             if (self.currentMonsterCard != null)
             {
                 //Cache spawncard so this lookup only needs to be done once
-                CharacterBody body = null;
                 SpawnCard card = self.currentMonsterCard.GetSpawnCard();
-                if (card != null && !cardToBody.TryGetValue(card, out body) && card.prefab)
-                {
-                    CharacterMaster cm = card.prefab.GetComponent<CharacterMaster>();
-                    if (cm && cm.bodyPrefab)
-                    {
-                        body = cm.bodyPrefab.GetComponent<CharacterBody>();
-                        cardToBody.Add(card, body);
-                    }
-                    else
-                    {
-                        cardToBody.Add(card, null);
-                    }
-                }
+                CharacterBody body = CacheSpawnCard(card);
 
                 //Actual elite cost reduction logic
                 if (body && body.isChampion && elite.eliteTypes.Length > 0)
@@ -116,24 +105,55 @@ namespace CheaperEliteBosses
                     float avgHp = -1f;
                     if (!averageHealthMultipliers.TryGetValue(elite, out avgHp))
                     {
+                        int emptyCount = 0;
                         float sum = 0f;
                         foreach (EliteDef ed in elite.eliteTypes)
                         {
+                            if (!ed)
+                            {
+                                emptyCount++;
+                                continue;
+                            }
                             sum += ed.healthBoostCoefficient;
                         }
-                        avgHp = sum / elite.eliteTypes.Length;
-                        averageHealthMultipliers.Add(elite, avgHp);
+                        int totalElites = elite.eliteTypes.Length - emptyCount;
+
+                        if (totalElites > 0)
+                        {
+                            avgHp = sum / totalElites;
+                            averageHealthMultipliers.Add(elite, avgHp);
+                        }
                     }
 
                     if (avgHp > 0f)
                     {
                         float diff = elite.costMultiplier - avgHp;
                         float scaledCostMultiplier = Mathf.Max(elite.costMultiplier - diff * reductionCoefficient.Value, 0.1f);  //prevent 0 or negative cost
-                        return cost * scaledCostMultiplier / elite.costMultiplier;
+                        return costMult * scaledCostMultiplier / elite.costMultiplier;
                     }
                 }
             }
-            return cost;
+            return costMult;
+        }
+
+        private static CharacterBody CacheSpawnCard(SpawnCard card)
+        {
+            //Cache spawncard so this lookup only needs to be done once
+            CharacterBody body = null;
+            if (card != null && !cardToBody.TryGetValue(card, out body) && card.prefab)
+            {
+                CharacterMaster cm = card.prefab.GetComponent<CharacterMaster>();
+                if (cm && cm.bodyPrefab)
+                {
+                    body = cm.bodyPrefab.GetComponent<CharacterBody>();
+                    cardToBody.Add(card, body);
+                }
+                else
+                {
+                    cardToBody.Add(card, null);
+                }
+            }
+            return body;
         }
     }
 }
