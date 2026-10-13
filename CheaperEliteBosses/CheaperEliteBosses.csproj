@@ -96,6 +96,12 @@
     <Reference Include="Newtonsoft.Json">
       <HintPath>libs\BepInEx\Newtonsoft.Json.dll</HintPath>
     </Reference>
+    <Reference Include="R2API.Core">
+      <HintPath>libs\R2API\R2API.Core.dll</HintPath>
+    </Reference>
+    <Reference Include="R2API.Elites">
+      <HintPath>libs\R2API\R2API.Elites.dll</HintPath>
+    </Reference>
     <Reference Include="Rewired_Core">
       <HintPath>libs\Rewired_Core.dll</HintPath>
     </Reference>
